@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emergency Routing</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root { --bg:#f6f6f4; --panel:#fff; --ink:#1b1b1b; --muted:#666; --line:#ddd;
+          --accent:#c8102e; --ok:#0b7a43; --route:#c8102e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141414; --panel:#1e1e1e; --ink:#eee; --muted:#aaa; --line:#333;
+            --accent:#ff5a6e; --ok:#4cc38a; --route:#ff5a6e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { display:grid; grid-template-columns: 360px 1fr; height:100vh; }
+  @media (max-width: 800px) { .wrap { grid-template-columns:1fr; grid-template-rows:auto 60vh; height:auto; } }
+  aside { background:var(--panel); border-right:1px solid var(--line); padding:18px 16px; overflow:auto; }
+  h1 { font-size:1.25rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 14px; }
+  button { font:inherit; font-weight:600; border:0; border-radius:8px; padding:9px 14px; cursor:pointer;
+           background:var(--accent); color:#fff; }
+  button.ghost { background:transparent; color:var(--ink); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .status { min-height:1.4em; color:var(--muted); margin-bottom:10px; }
+  .status.err { color:var(--accent); }
+  .best { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:12px; }
+  .best b { font-size:1.6rem; }
+  table { width:100%; border-collapse:collapse; font-size:.9rem; margin-bottom:12px; }
+  th, td { text-align:left; padding:5px 4px; border-bottom:1px solid var(--line); }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tr.pick td { color:var(--ok); font-weight:600; }
+  ol { padding-left:20px; margin:0 0 12px; font-size:.92rem; }
+  ol li { margin-bottom:3px; }
+  .sim { border-top:1px solid var(--line); padding-top:12px; font-size:.9rem; color:var(--muted); }
+  .sim strong { color:var(--ink); }
+  #map { height:100%; min-height:300px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <aside>
+    <h1>Emergency Routing</h1>
+    <p class="sub">Click the map (or use your location) to find the hospital an ambulance can reach fastest.</p>
+    <div class="row">
+      <button id="locate" class="ghost">Use my location</button>
+      <button id="speak" class="ghost" disabled>Speak directions</button>
+    </div>
+    <div id="status" class="status">Click anywhere on the map to start.</div>
+    <div id="result"></div>
+    <div id="sim" class="sim"></div>
+  </aside>
+  <div id="map"></div>
+</div>
+
+<script>
+// ---- map -------------------------------------------------------------
+const map = L.map("map").setView([17.385, 78.4867], 13);           // Hyderabad
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+}).addTo(map);
+const layer = L.layerGroup().addTo(map);       // everything we draw, cleared per request
+let steps = [];
+
+const $ = id => document.getElementById(id);
+function setStatus(text, isError) { $("status").textContent = text; $("status").className = "status" + (isError ? " err" : ""); }
+function mins(s) { return (s / 60).toFixed(1) + " min"; }
+function km(m) { return (m / 1000).toFixed(1) + " km"; }
+
+// Build DOM with textContent, never innerHTML, because hospital names
+// come from a public map database.
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+
+async function route(lat, lon) {
+  layer.clearLayers();
+  $("result").replaceChildren();
+  $("speak").disabled = true;
+  L.circleMarker([lat, lon], { radius: 8, color: "#1d4ed8", fillOpacity: .9 }).addTo(layer).bindTooltip("Patient");
+  setStatus("Finding nearby hospitals and comparing road routes…");
+  try {
+    const res = await fetch("/api/route", { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify({ lat, lon }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "request failed");
+    show(data, lat, lon);
+  } catch (e) {
+    setStatus("Couldn't route from here: " + e.message, true);
+  }
+}
+
+function show(data, lat, lon) {
+  const best = data.best;
+  setStatus("Compared " + data.compared.length + " hospitals by real driving time.");
+  const line = L.polyline(best.line, { color: getComputedStyle(document.body).getPropertyValue("--route"), weight: 6 }).addTo(layer);
+  data.compared.forEach(h => L.marker([h.lat, h.lon]).addTo(layer).bindTooltip(h.name));
+  map.fitBounds(line.getBounds().pad(0.2));
+
+  const card = el("div", null, "best");
+  card.append(el("div", "Fastest to reach"), el("strong", best.name), el("div"));
+  card.lastChild.append(el("b", mins(best.duration_s)), document.createTextNode(" · " + km(best.distance_m) + " by road"));
+  $("result").append(card);
+
+  const table = el("table");
+  const head = el("tr"); ["Hospital", "Straight", "Drive"].forEach((h, i) => head.append(el("th", h, i ? "num" : null)));
+  table.append(head);
+  data.compared.slice().sort((a, b) => a.duration_s - b.duration_s).forEach(h => {
+    const tr = el("tr", null, h.name === best.name ? "pick" : null);
+    tr.append(el("td", h.name), el("td", km(h.straight_m), "num"), el("td", mins(h.duration_s), "num"));
+    table.append(tr);
+  });
+  $("result").append(table);
+
+  steps = best.steps.map(s => s.text);
+  const ol = el("ol");
+  best.steps.forEach(s => ol.append(el("li", s.text + (s.distance_m ? " (" + s.distance_m + " m)" : ""))));
+  $("result").append(el("strong", "Directions"), ol);
+  $("speak").disabled = !("speechSynthesis" in window);
+}
+
+map.on("click", e => route(e.latlng.lat, e.latlng.lng));
+
+$("locate").onclick = () => {
+  if (!navigator.geolocation) return setStatus("Your browser can't share location.", true);
+  setStatus("Getting your location…");
+  navigator.geolocation.getCurrentPosition(
+    p => { map.setView([p.coords.latitude, p.coords.longitude], 14); route(p.coords.latitude, p.coords.longitude); },
+    () => setStatus("Location permission was denied. Click the map instead.", true));
+};
+
+// Voice guidance uses the browser's built-in speech; no server or key needed.
+$("speak").onclick = () => {
+  speechSynthesis.cancel();
+  steps.forEach(t => speechSynthesis.speak(new SpeechSynthesisUtterance(t)));
+};
+
+// ---- simulation summary ----------------------------------------------------
+fetch("/api/simulation").then(r => r.json()).then(s => {
+  const p = el("p");
+  p.append("In a simulated city, when a jam appears on the planned route, re-running Dijkstra at every junction cut ambulance travel time by ",
+           el("strong", s.saved_pct.toFixed(1) + "%"),
+           " across " + s.trials + " trips (" + Math.round(s.faster_share * 100) + "% faster, " + s.slower_count + " slower).");
+  $("sim").append(p);
+}).catch(() => {});
+</script>
+</body>
+</html>

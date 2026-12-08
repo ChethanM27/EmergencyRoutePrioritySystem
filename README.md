@@ -1,149 +1,51 @@
-# EmergencyRoutePrioritySystem
+# Emergency Vehicle Routing
 
-# 🚑 AI-Based Emergency Vehicle Routing and Traffic Management System
+Click a point on a real map and the app finds the hospital an ambulance can
+reach **fastest by road**, not just the nearest in a straight line. It shows the
+route, compares the candidates and reads directions aloud. A simulation
+measures how much **rerouting around a jam** saves.
 
-## Overview
+## Result
 
-This project is a smart city solution designed to optimize emergency vehicle routing using real-time traffic information, shortest-path algorithms, and intelligent rerouting mechanisms.
+`python -m routing.simulate`: 500 trips in a 12×12 grid city with random
+traffic; a jam appears on the planned route after 2 blocks.
 
-The system helps ambulances and emergency vehicles reach destinations faster by dynamically selecting the most efficient route based on traffic conditions.
+| strategy | average trip |
+|---|---|
+| keep the route planned at the start | 5.78 min |
+| re-run Dijkstra at every junction | 4.85 min |
 
----
+**16.1% less travel time** (16.7% with another seed). 98% of trips were faster
+and none were slower.
 
-## Features
+## How it works
 
-✅ Real-time Route Optimization
+| part | what it does |
+|---|---|
+| `routing/graph.py` | Road graph + Dijkstra, where cost is time: length ÷ speed × congestion. An ambulance with siren priority avoids half of a jam's extra delay (`PRIORITY_RELIEF`, a stated assumption). |
+| `routing/simulate.py` | The rerouting experiment above. Both strategies drive identical copies of the same city and jam. |
+| `services/maps.py` | Real map: hospitals from OpenStreetMap (Nominatim, with Overpass as backup), driving routes from OSRM. Compares the 3 nearest hospitals by real drive time. |
+| `app.py`, `templates/index.html` | Flask API + Leaflet map; voice directions use the browser's speech API. |
 
-✅ Dijkstra-Based Shortest Path Algorithm
+Real-map mode uses OSRM's road routing (a sped-up Dijkstra on the real road
+network). My own Dijkstra and traffic model live in the simulation, where they
+can be tested and measured. No API keys are needed.
 
-✅ Dynamic Traffic Analysis
+## Run
 
-✅ Emergency Vehicle Priority Routing
-
-✅ Hospital Detection
-
-✅ Interactive Map Visualization
-
-✅ Voice Navigation Guidance
-
-✅ Traffic Density Visualization
-
-✅ Route Efficiency Analysis
-
----
-
-## Technologies Used
-
-### Frontend
-- HTML5
-- CSS3
-- JavaScript
-
-### Backend
-- Python
-- Flask
-
-### APIs
-- Mapbox GL JS
-- Mapbox Geocoding API
-- OSRM Routing API
-- OpenStreetMap
-- Overpass API
-
----
-
-## System Architecture
-
-![Architecture](static/images/architecture.png)
-
----
-
-## Process Flow
-
-![Flowchart](static/images/flowchart.png)
-
----
-
-## Results
-
-### Travel Time Comparison
-
-![Graph1](static/images/graph1.png)
-
-### Efficiency vs Traffic Density
-
-![Graph2](static/images/graph2.png)
-
-### Traffic Density vs Delay
-
-![Graph3](static/images/graph3.png)
-
----
-
-## Project Structure
-
-```bash
-AI-Emergency-Vehicle-Routing-System/
-├── app.py
-├── templates/
-├── static/
-├── docs/
-├── screenshots/
-└── dataset/
 ```
-
----
-
-## Installation
-
-### Clone Repository
-
-```bash
-git clone https://github.com/YOUR_USERNAME/AI-Emergency-Vehicle-Routing-System.git
-```
-
-### Navigate
-
-```bash
-cd AI-Emergency-Vehicle-Routing-System
-```
-
-### Install Dependencies
-
-```bash
 pip install -r requirements.txt
+python app.py                  # http://localhost:5000
+python -m unittest -v          # 26 tests, all offline
+python -m routing.simulate
 ```
 
-### Run Application
+## Limits
 
-```bash
-python app.py
-```
+- Simulation traffic is synthetic; real-map routes use OSRM's free-flow
+  travel times, not live traffic.
+- Uses free public OpenStreetMap services, which can be slow or busy.
+- Any place tagged "hospital" counts, including specialist ones.
 
----
-
-## Future Enhancements
-
-- Reinforcement Learning Based Routing
-- Smart Traffic Signal Control
-- IoT Integration
-- Predictive Traffic Analytics
-- Autonomous Emergency Navigation
-
----
-
-## Research Work
-
-Author: Mutlakunta Chethan
-
-Guide: Dr. K. Madhu Babu
-
-Department of Computer Science and Engineering
-
-Mahatma Gandhi Institute of Technology (MGIT), Hyderabad
-
----
-
-## License
-
-MIT License
+`docs/research/` holds the original write-up; `docs/old-prototype/` holds the
+earlier prototype code and screenshots.
